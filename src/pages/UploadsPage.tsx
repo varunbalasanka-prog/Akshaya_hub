@@ -1,10 +1,8 @@
 import { useState } from "react";
 import readXlsxFile from "read-excel-file/browser";
 import Papa from "papaparse";
-import { classify, toRecords, type Cell } from "../ingest/classify";
-import { checkFile, missingReports, tieOutSalesVsItems, type CheckResult, type Issue } from "../ingest/checks";
-
-type FileResult = { file: string; sheet?: string; typeLabel: string | null; typeId?: string; result?: CheckResult; records: Record<string, Cell>[]; note?: string };
+import type { Cell } from "../ingest/classify";
+import { runBatch, type FileReport, type InputSheet, type StoreReport } from "../ingest/batch";
 
 async function readRows(file: File): Promise<{ sheet?: string; rows: Cell[][] }[]> {
   if (/\.csv$/i.test(file.name)) {
@@ -22,32 +20,23 @@ const badge = { pass: "text-good", warn: "text-gold", fail: "text-bad" } as cons
 
 export default function UploadsPage() {
   const [expectedDate, setExpectedDate] = useState("");
-  const [results, setResults] = useState<FileResult[]>([]);
-  const [cross, setCross] = useState<Issue[]>([]);
+  const [stores, setStores] = useState<StoreReport[]>([]);
+  const [unsorted, setUnsorted] = useState<FileReport[]>([]);
 
   async function onFiles(files: FileList | null) {
     if (!files) return;
-    const out: FileResult[] = [];
+    const sheets: InputSheet[] = [];
+    const failed: FileReport[] = [];
     for (const f of Array.from(files)) {
       try {
-        for (const { sheet, rows } of await readRows(f)) {
-          const c = classify(rows);
-          if (!c.type) {
-            out.push({ file: f.name, sheet, typeLabel: null, records: [], note: `Not recognised (closest: ${c.candidates.map((x) => `${x.id} ${Math.round(x.score * 100)}%`).join(", ")})` });
-            continue;
-          }
-          const records = toRecords(rows, c);
-          out.push({ file: f.name, sheet, typeLabel: c.type.label, typeId: c.type.id, records, result: checkFile(c.type, c.headers, c.columns, records, { expectedDate: expectedDate || undefined }) });
-        }
+        for (const { sheet, rows } of await readRows(f)) sheets.push({ file: f.name, sheet, rows });
       } catch (e) {
-        out.push({ file: f.name, typeLabel: null, records: [], note: (e as Error).message });
+        failed.push({ file: f.name, store: null, records: [], note: (e as Error).message });
       }
     }
-    const ids = out.map((r) => r.typeId).filter(Boolean) as string[];
-    const sales = out.find((r) => r.typeId === "sales_rso");
-    const items = out.find((r) => r.typeId === "sales_items");
-    setCross([...missingReports(ids), ...(sales && items ? tieOutSalesVsItems(sales.records, items.records) : [])]);
-    setResults(out);
+    const out = runBatch(sheets, { expectedDate: expectedDate || undefined });
+    setStores(out.stores);
+    setUnsorted([...failed, ...out.unsorted]);
   }
 
   return (
@@ -67,37 +56,45 @@ export default function UploadsPage() {
         </label>
       </div>
 
-      {cross.length > 0 && (
+      {unsorted.length > 0 && (
         <section className="mt-6 rounded-lg border border-line bg-panel p-4">
-          <h2 className="font-display text-xl text-gold">Across files</h2>
-          <ul className="mt-2 space-y-1 text-sm">
-            {cross.map((i, n) => <li key={n} className={badge[i.level]}>{i.message}{i.count ? ` (${i.count})` : ""}</li>)}
-          </ul>
+          <h2 className="font-display text-xl text-bad">Not sorted</h2>
+          {unsorted.map((r, n) => <p key={n} className="mt-1 text-sm"><span className="font-medium">{r.file}</span> <span className="text-bad">{r.note ?? "store not recognised"}</span></p>)}
         </section>
       )}
 
-      <div className="mt-6 space-y-3">
-        {results.map((r, n) => (
-          <section key={n} className="rounded-lg border border-line bg-panel p-4">
+      {stores.map((s) => {
+        const level = [...s.issues, ...s.files.flatMap((f) => f.result?.issues ?? [])].some((i) => i.level === "fail") ? "fail"
+          : s.files.some((f) => f.result?.status === "warn") || s.issues.length ? "warn" : "pass";
+        return (
+          <section key={s.store} className="mt-6 rounded-lg border border-line bg-panel p-4">
             <div className="flex flex-wrap items-baseline gap-2">
-              <span className="font-medium">{r.file}{r.sheet ? ` · ${r.sheet}` : ""}</span>
-              <span className="text-sm text-muted">→ {r.typeLabel ?? "unknown"}</span>
-              {r.result && <span className={`ml-auto text-sm uppercase ${badge[r.result.status]}`}>{r.result.status}</span>}
+              <h2 className="font-display text-2xl text-gold">{s.store}</h2>
+              {s.netTotal !== undefined && <span className="text-sm text-muted">Net ₹{Math.round(s.netTotal).toLocaleString("en-IN")}</span>}
+              <span className={`ml-auto text-sm uppercase ${badge[level]}`}>{level}</span>
             </div>
-            {r.note && <p className="mt-1 text-sm text-bad">{r.note}</p>}
-            {r.result && (
-              <>
-                <p className="mt-1 text-sm text-muted">{r.result.rowCount} rows{r.result.dateFrom ? ` · ${r.result.dateFrom} to ${r.result.dateTo}` : ""}</p>
-                <ul className="mt-2 space-y-1 text-sm">
-                  {r.result.issues.map((i, k) => (
-                    <li key={k} className={badge[i.level]}>{i.message}{i.count ? ` (${i.count} rows${i.rows ? `, e.g. ${i.rows.slice(0, 5).join(", ")}` : ""})` : ""}</li>
-                  ))}
-                </ul>
-              </>
-            )}
+            <ul className="mt-2 space-y-1 text-sm">
+              {s.issues.map((i, n) => <li key={n} className={badge[i.level]}>{i.message}{i.count ? ` (${i.count})` : ""}</li>)}
+            </ul>
+            <div className="mt-3 space-y-2">
+              {s.files.map((r, n) => (
+                <div key={n} className="rounded border border-line/60 p-3">
+                  <div className="flex flex-wrap items-baseline gap-2 text-sm">
+                    <span className="font-medium">{r.file}</span>
+                    <span className="text-muted">→ {r.typeLabel} · {r.result?.rowCount} rows</span>
+                    {r.result && <span className={`ml-auto uppercase ${badge[r.result.status]}`}>{r.result.status}</span>}
+                  </div>
+                  <ul className="mt-1 space-y-0.5 text-sm">
+                    {r.result?.issues.map((i, k) => (
+                      <li key={k} className={badge[i.level]}>{i.message}{i.count ? ` (${i.count} rows${i.rows ? `, e.g. ${i.rows.slice(0, 5).join(", ")}` : ""})` : ""}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
           </section>
-        ))}
-      </div>
+        );
+      })}
     </div>
   );
 }
