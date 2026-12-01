@@ -1,9 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { SECTIONS, STORES } from "../nav";
+import { useFilters } from "../data/filters";
+import { RANGES, type RangeKey } from "../data/dataset";
 
 export default function Shell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const f = useFilters();
   return (
     <div className="flex h-full">
       <aside
@@ -43,18 +46,15 @@ export default function Shell({ children }: { children: ReactNode }) {
           <span className="font-display text-gold">Akshaya Velli</span>
           <span className="text-[11px] uppercase tracking-widest text-muted">Hub</span>
           <div className="ml-auto flex flex-wrap gap-2 text-sm">
-            <select className="rounded border border-line bg-panel px-2 py-1" aria-label="Store">
-              <option>All stores</option>
+            <select className="rounded border border-line bg-panel px-2 py-1" aria-label="Store" value={f.store ?? ""} onChange={(e) => f.setStore(e.target.value || null)}>
+              <option value="">All stores</option>
               {STORES.map((s) => <option key={s}>{s}</option>)}
             </select>
-            <select className="rounded border border-line bg-panel px-2 py-1" aria-label="Date range">
-              <option>Last 30 days</option>
-              <option>This month</option>
-              <option>This financial year</option>
-              <option>All time</option>
+            <select className="rounded border border-line bg-panel px-2 py-1" aria-label="Date range" value={f.range} onChange={(e) => f.setRange(e.target.value as RangeKey)}>
+              {RANGES.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
             </select>
             <label className="flex items-center gap-1 text-muted">
-              <input type="checkbox" /> vs last year
+              <input type="checkbox" checked={f.compare} onChange={(e) => f.setCompare(e.target.checked)} /> vs previous period
             </label>
           </div>
         </header>
