@@ -13,9 +13,11 @@ revoke all on schema sync, hr, calls, mkt, expense from public, anon, authentica
 create table sync.sources (
   name text primary key,
   project_ref text not null,
-  secret_name text not null,
+  region text not null,
+  secret_name text not null,          -- vault secret holding the hub_reader password
   enabled boolean not null default true,
-  note text
+  note text,
+  host_ok text                        -- connection host that last worked
 );
 
 create table sync.tables (
@@ -38,11 +40,37 @@ create table sync.runs (
 );
 create index on sync.runs (dest, started_at desc);
 
-insert into sync.sources values
- ('hr','vemcxalovmaujgrthwcb','src_hr',true,'HR portal'),
- ('calls','bxqklkqilqejiorfipim','src_calls',true,'Phone tracker'),
- ('mkt','eduhvrjgibwydgdlzrig','src_mkt',true,'Marketing calendar'),
- ('expense','okptdjtoveqryrklnyoa','src_expense',false,'pettycash: no tables yet');
+insert into sync.sources (name,project_ref,region,secret_name,enabled,note) values
+ ('hr','vemcxalovmaujgrthwcb','ap-south-1','src_hr',true,'HR portal'),
+ ('calls','bxqklkqilqejiorfipim','ap-southeast-1','src_calls',true,'Phone tracker'),
+ ('mkt','eduhvrjgibwydgdlzrig','ap-northeast-1','src_mkt',true,'Marketing calendar'),
+ ('expense','okptdjtoveqryrklnyoa','ap-south-1','src_expense',false,'pettycash: no tables yet');
+
+-- finds a working connection string for a source (pooler hosts differ by project)
+create or replace function sync.conn(src text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare s record; pw text; h text; c text; hosts text[];
+begin
+  select * into s from sync.sources where name = src;
+  select ds.decrypted_secret into pw from vault.decrypted_secrets ds where ds.name = s.secret_name;
+  if pw is null then raise exception 'no read-only login saved for % yet', src; end if;
+  hosts := array_remove(array[s.host_ok,
+             'aws-0-'||s.region||'.pooler.supabase.com',
+             'aws-1-'||s.region||'.pooler.supabase.com',
+             'db.'||s.project_ref||'.supabase.co'], null);
+  foreach h in array hosts loop
+    c := format('host=%s port=5432 dbname=postgres sslmode=require connect_timeout=10 user=%s password=%s',
+                h, case when h like 'db.%' then 'hub_reader' else 'hub_reader.'||s.project_ref end, pw);
+    begin
+      perform * from extensions.dblink(c, 'select 1') as t(x int);
+      update sync.sources set host_ok = h where name = src;
+      return c;
+    exception when others then null;
+    end;
+  end loop;
+  raise exception 'could not connect to % app database on any host', src;
+end $$;
+revoke all on function sync.conn(text) from public, anon, authenticated;
 
 insert into sync.tables (source,dest,src_sql,coldefs) values
 ('hr','hr.branches','select id,name,town,division,business_type,created_at from public.branches',
@@ -93,15 +121,16 @@ end $$;
 create or replace function sync.run(only_source text default null)
 returns table(dest text, ok boolean, rows_copied int, error text)
 language plpgsql security definer set search_path = '' as $$
-declare s record; t record; conn text; n int; rid bigint; t0 timestamptz := clock_timestamp();
+declare s record; t record; conn text; err text; n int; rid bigint; first_id bigint;
 begin
+  select coalesce(max(id),0) into first_id from sync.runs;
   for s in select * from sync.sources where enabled and (only_source is null or name = only_source) loop
-    conn := null;
-    select ds.decrypted_secret into conn from vault.decrypted_secrets ds where ds.name = s.secret_name;
+    conn := null; err := null;
+    begin conn := sync.conn(s.name); exception when others then err := sqlerrm; end;
     for t in select * from sync.tables where source = s.name and enabled order by id loop
       insert into sync.runs(source,dest) values (s.name,t.dest) returning id into rid;
       begin
-        if conn is null then raise exception 'no read-only login saved for % yet', s.name; end if;
+        if conn is null then raise exception '%', err; end if;
         drop table if exists pg_temp._stage;
         execute format('create temp table _stage as select * from extensions.dblink(%L,%L) as t(%s)', conn, t.src_sql, t.coldefs);
         execute format('truncate %s', t.dest);
@@ -114,7 +143,7 @@ begin
       end;
     end loop;
   end loop;
-  return query select r.dest, r.ok, r.rows_copied, r.error from sync.runs r where r.started_at >= t0 order by r.id;
+  return query select r.dest, r.ok, r.rows_copied, r.error from sync.runs r where r.id > first_id order by r.id;
 end $$;
 revoke all on function sync.run(text) from public, anon, authenticated;
 
