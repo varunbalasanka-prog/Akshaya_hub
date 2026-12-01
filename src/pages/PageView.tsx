@@ -1,8 +1,9 @@
 import { useState } from "react";
 import type { Page } from "../nav";
+import CombinedTab from "./CombinedTab";
 
 // Placeholder for every page until its charts are built.
-export default function PageView({ page }: { page: Page }) {
+export default function PageView({ page, store }: { page: Page; store?: string }) {
   const [tab, setTab] = useState(page.tabs?.[0]);
   return (
     <div>
@@ -21,17 +22,23 @@ export default function PageView({ page }: { page: Page }) {
           ))}
         </div>
       )}
-      <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {Array.from({ length: 8 }).map((_, i) => (
-          <div key={i} className="rounded-lg border border-line bg-panel p-4">
-            <div className="h-3 w-24 rounded bg-panel-2" />
-            <div className="mt-3 h-6 w-20 rounded bg-panel-2" />
+      {tab === "Combined" ? (
+        <CombinedTab fixedStore={store} />
+      ) : (
+        <>
+          <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} className="rounded-lg border border-line bg-panel p-4">
+                <div className="h-3 w-24 rounded bg-panel-2" />
+                <div className="mt-3 h-6 w-20 rounded bg-panel-2" />
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <p className="mt-6 text-sm text-muted">
-        {tab ? `${tab}: ` : ""}charts arrive once the {page.source} data is connected.
-      </p>
+          <p className="mt-6 text-sm text-muted">
+            {tab ? `${tab}: ` : ""}not built yet. Charts arrive once the {page.source} data is connected.
+          </p>
+        </>
+      )}
     </div>
   );
 }
