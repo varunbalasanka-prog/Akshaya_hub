@@ -11,8 +11,8 @@ export type FileReport = {
 export type StoreReport = { store: string; files: FileReport[]; issues: Issue[]; netTotal?: number };
 
 /** Store from the Store column, else from the title rows / file path. */
-export function detectStore(rows: Cell[][], headerRow: number, records: Record<string, Cell>[], file: string): string | null {
-  const fromCol = records.map((r) => String(r["Store"] ?? "").trim()).find(Boolean);
+export function detectStore(rows: Cell[][], headerRow: number, records: Record<string, Cell>[], file: string, storeCol = "Store"): string | null {
+  const fromCol = records.map((r) => String(r[storeCol] ?? "").trim()).find(Boolean);
   const hay = [fromCol, ...rows.slice(0, Math.max(headerRow, 0)).flat().map(String), file].join(" ");
   return STORES.find((s) => norm(hay).includes(norm(s))) ?? null;
 }
@@ -29,7 +29,7 @@ export function runBatch(sheets: InputSheet[], ctx: BatchContext = {}): { stores
       return { file, sheet, store: null, records: [], note: `Not recognised (closest: ${c.candidates.map((x) => `${x.id} ${Math.round(x.score * 100)}%`).join(", ")})` };
     }
     const records = toRecords(rows, c);
-    const store = detectStore(rows, c.headerRow, records, file);
+    const store = detectStore(rows, c.headerRow, records, file, c.type.store);
     return {
       file, sheet, store, records, typeId: c.type.id, typeLabel: c.type.label,
       result: checkFile(c.type, c.headers, c.columns, records, {

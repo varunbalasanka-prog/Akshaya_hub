@@ -29,6 +29,13 @@ describe("classify", () => {
   it("tells Sales Items apart from Sales + RSO", () => {
     expect(classify(salesItems).type?.id).toBe("sales_items");
   });
+  it("recognises the real JewelMate sales and stock exports (headers from the audit)", () => {
+    const sales = [["Sales No", "Invoice No", "Sales Date", "Location", "Employee Name", "RSO Emp", "Customer Name", "Mobile No", "Barcode", "Product Name", "Product Type", "Sales Type", "Sales Price", "Purchase Price", "Board Rate", "Discount Percent", "Discount Amount", "Net Amount", "Aging"],
+      ["S1", "INV1", "13/05/2025", "THENI", "MANOJ T", "MANOJ T", "Ravi", "9876543210", "AB12345", "Gents Bracelet", "Silver", "Weight", 9000, 6300, 95, 2, 180, 8820, 140]];
+    expect(classify(sales).type?.id).toBe("sales_lines");
+    const stock = [["Barcode No", "Product Name", "Category Name", "Sales Type", "Weight", "Qty", "Purchase Price", "Is Available", "Entered Type", "Aging"]];
+    expect(classify(stock).type?.id).toBe("stock_by_barcode");
+  });
   it("returns null for an unknown file", () => {
     expect(classify([["Foo", "Bar", "Baz"], [1, 2, 3]]).type).toBeNull();
   });
